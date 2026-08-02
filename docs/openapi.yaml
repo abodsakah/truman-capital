@@ -1,0 +1,741 @@
+openapi: 3.1.0
+info:
+  title: Stock Market Simulator — Agent API
+  version: "1.0.0"
+  description: >
+    Paper-trading API with real live market data (Yahoo Finance) and fake SEK money.
+    This spec mirrors the runtime `GET /api/openapi.json` endpoint and is the
+    machine-readable companion to `docs/API.md` (the single source of truth).
+    All money values are numbers in SEK unless suffixed otherwise; native-currency
+    prices carry an explicit `currency` field. All timestamps are ISO-8601 UTC.
+servers:
+  - url: https://YOUR-SITE.netlify.app/api
+    description: Production (replace with your deployed site)
+  - url: http://localhost:8888/api
+    description: Local dev (netlify dev)
+tags:
+  - name: public
+    description: No authentication required
+  - name: read
+    description: Requires VIEW_API_KEY or AGENT_API_KEY (read-only)
+  - name: agent
+    description: Requires AGENT_API_KEY (full trading access)
+paths:
+  /health:
+    get:
+      tags: [public]
+      operationId: health
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, time]
+                properties:
+                  ok:
+                    type: boolean
+                    enum: [true]
+                  time:
+                    type: string
+                    format: date-time
+  /search:
+    get:
+      tags: [public]
+      operationId: search
+      summary: Search for tradable symbols
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Free-text query, e.g. "apple" or "ericsson"
+      responses:
+        "200":
+          description: Up to 10 matches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    maxItems: 10
+                    items:
+                      $ref: "#/components/schemas/SearchResult"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+  /quote:
+    get:
+      tags: [public]
+      operationId: quote
+      summary: Live quotes (native price and SEK price)
+      security: []
+      parameters:
+        - name: symbols
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Comma-separated symbols, e.g. "AAPL,ERIC-B.ST"
+      responses:
+        "200":
+          description: Quotes with live FX conversion to SEK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [quotes, fxTimestamp]
+                properties:
+                  quotes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Quote"
+                  fxTimestamp:
+                    type: string
+                    format: date-time
+        "404":
+          $ref: "#/components/responses/UnknownSymbol"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+  /chart:
+    get:
+      tags: [public]
+      operationId: chart
+      summary: Historical price series
+      security: []
+      parameters:
+        - name: symbol
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: range
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["1d", "5d", "1mo", "3mo", "6mo", "1y", "5y"]
+        - name: interval
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["5m", "15m", "1h", "1d", "1wk"]
+      responses:
+        "200":
+          description: Close-price series in native currency and SEK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [symbol, currency, fxRate, points]
+                properties:
+                  symbol:
+                    type: string
+                  currency:
+                    type: string
+                  fxRate:
+                    type: number
+                    description: SEK per 1 unit of native currency
+                  points:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChartPoint"
+        "404":
+          $ref: "#/components/responses/UnknownSymbol"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+  /fx:
+    get:
+      tags: [public]
+      operationId: fx
+      summary: Live FX rates to SEK
+      security: []
+      responses:
+        "200":
+          description: SEK per 1 unit of each currency
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [base, timestamp, rates]
+                properties:
+                  base:
+                    type: string
+                    enum: [SEK]
+                  timestamp:
+                    type: string
+                    format: date-time
+                  rates:
+                    type: object
+                    additionalProperties:
+                      type: number
+                    example: { USD: 9.62, EUR: 10.41, SEK: 1 }
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+  /openapi.json:
+    get:
+      tags: [public]
+      operationId: openapiJson
+      summary: This specification, served at runtime
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.1 JSON document
+          content:
+            application/json:
+              schema:
+                type: object
+  /portfolio:
+    get:
+      tags: [read]
+      operationId: portfolio
+      summary: Current portfolio: cash, holdings, P&L, tax summary
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Portfolio state valued at live prices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Portfolio"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+  /trades:
+    get:
+      tags: [read]
+      operationId: trades
+      summary: Trade history, newest first
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+      responses:
+        "200":
+          description: Trades, newest first (server keeps last 5000)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [trades]
+                properties:
+                  trades:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Trade"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /performance:
+    get:
+      tags: [read]
+      operationId: performance
+      summary: Portfolio total-value snapshots over time
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: points
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 100
+      responses:
+        "200":
+          description: Value snapshots (server keeps last 2000)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [points]
+                properties:
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      required: [t, valueSek]
+                      properties:
+                        t:
+                          type: string
+                          format: date-time
+                        valueSek:
+                          type: number
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /deposit:
+    post:
+      tags: [agent]
+      operationId: deposit
+      summary: Deposit fake SEK into the account
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountSek]
+              properties:
+                amountSek:
+                  type: number
+                  exclusiveMinimum: 0
+                  maximum: 100000000
+      responses:
+        "200":
+          description: Deposit applied
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cashSek, totalDepositedSek]
+                properties:
+                  cashSek:
+                    type: number
+                  totalDepositedSek:
+                    type: number
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /trade:
+    post:
+      tags: [agent]
+      operationId: trade
+      summary: Buy or sell at the current live quote
+      description: >
+        Executes at the current live quote fetched server-side at trade time —
+        never at a client-supplied price. Buy requires cashSek >= quantity *
+        priceSek; sell requires enough shares. Fees are 0.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [symbol, side, quantity]
+              properties:
+                symbol:
+                  type: string
+                  example: ERIC-B.ST
+                side:
+                  type: string
+                  enum: [buy, sell]
+                quantity:
+                  type: number
+                  exclusiveMinimum: 0
+      responses:
+        "200":
+          description: Trade executed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [trade, cashSek, totalValueSek]
+                properties:
+                  trade:
+                    $ref: "#/components/schemas/Trade"
+                  cashSek:
+                    type: number
+                  totalValueSek:
+                    type: number
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "402":
+          $ref: "#/components/responses/InsufficientCash"
+        "404":
+          $ref: "#/components/responses/UnknownSymbol"
+        "409":
+          $ref: "#/components/responses/InsufficientShares"
+        "502":
+          $ref: "#/components/responses/UpstreamUnavailable"
+  /reset:
+    post:
+      tags: [agent]
+      operationId: reset
+      summary: Wipe the account (cash, holdings, trades, snapshots)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        "200":
+          description: Account wiped
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                    enum: [true]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Two tokens exist: AGENT_API_KEY grants full access (trades, deposits,
+        resets, reads); VIEW_API_KEY grants read-only access (portfolio,
+        trades, performance). AGENT_API_KEY is also accepted wherever
+        VIEW_API_KEY is accepted. Quote/search/chart/fx/docs endpoints are
+        public.
+  schemas:
+    SearchResult:
+      type: object
+      required: [symbol, name, exchange, type, currency]
+      properties:
+        symbol:
+          type: string
+        name:
+          type: string
+        exchange:
+          type: string
+        type:
+          type: string
+          description: Instrument type, e.g. "EQUITY", "ETF", "INDEX"
+        currency:
+          type: string
+          description: ISO 4217 native currency
+    Quote:
+      type: object
+      required:
+        - symbol
+        - name
+        - exchange
+        - currency
+        - price
+        - previousClose
+        - change
+        - changePercent
+        - marketState
+        - marketTime
+        - fxRate
+        - priceSek
+      properties:
+        symbol:
+          type: string
+        name:
+          type: string
+        exchange:
+          type: string
+        currency:
+          type: string
+          description: Native currency, e.g. "USD", "SEK"
+        price:
+          type: number
+          description: Native price (regularMarketPrice)
+        previousClose:
+          type: number
+        change:
+          type: number
+        changePercent:
+          type: number
+        marketState:
+          type: string
+          description: '"REGULAR" | "PRE" | "POST" | "CLOSED" ...'
+        marketTime:
+          type: string
+          format: date-time
+        fxRate:
+          type: number
+          description: SEK per 1 unit of native currency
+        priceSek:
+          type: number
+          description: price * fxRate
+    ChartPoint:
+      type: object
+      required: [t, close, closeSek]
+      properties:
+        t:
+          type: string
+          format: date-time
+        close:
+          type: number
+        closeSek:
+          type: number
+    Holding:
+      type: object
+      required:
+        - symbol
+        - name
+        - exchange
+        - currency
+        - quantity
+        - avgCostSek
+        - price
+        - priceSek
+        - fxRate
+        - marketValueSek
+        - costBasisSek
+        - unrealizedPnlSek
+        - unrealizedPnlPct
+        - dayChangePct
+      properties:
+        symbol:
+          type: string
+        name:
+          type: string
+        exchange:
+          type: string
+        currency:
+          type: string
+        quantity:
+          type: number
+        avgCostSek:
+          type: number
+          description: SEK cost per share (FX at purchase time)
+        price:
+          type: number
+        priceSek:
+          type: number
+        fxRate:
+          type: number
+        marketValueSek:
+          type: number
+        costBasisSek:
+          type: number
+        unrealizedPnlSek:
+          type: number
+        unrealizedPnlPct:
+          type: number
+        dayChangePct:
+          type: number
+    TaxSummary:
+      type: object
+      description: >
+        Swedish rules, standard account (aktie- & fondkonto). Losses offset
+        gains: estimatedTax = max(0, gains + losses) * 30%. ISK estimate is
+        informational only.
+      required:
+        - realizedGainsSek
+        - realizedLossesSek
+        - netTaxableSek
+        - taxRatePct
+        - estimatedTaxSek
+        - iskEstimateAnnualSek
+        - netAfterTaxSek
+      properties:
+        realizedGainsSek:
+          type: number
+        realizedLossesSek:
+          type: number
+          description: Negative realized results (as a negative number)
+        netTaxableSek:
+          type: number
+          description: gains + losses, floored at 0
+        taxRatePct:
+          type: number
+          enum: [30]
+        estimatedTaxSek:
+          type: number
+          description: netTaxableSek * 0.30
+        iskEstimateAnnualSek:
+          type: number
+          description: Informational ISK schablonskatt estimate on current capital base
+        netAfterTaxSek:
+          type: number
+          description: totalValueSek - estimatedTaxSek
+    Portfolio:
+      type: object
+      required:
+        - cashSek
+        - totalDepositedSek
+        - holdingsValueSek
+        - totalValueSek
+        - totalReturnSek
+        - totalReturnPct
+        - unrealizedPnlSek
+        - realizedPnlSek
+        - holdings
+        - tax
+      properties:
+        cashSek:
+          type: number
+        totalDepositedSek:
+          type: number
+        holdingsValueSek:
+          type: number
+        totalValueSek:
+          type: number
+          description: cashSek + holdingsValueSek
+        totalReturnSek:
+          type: number
+          description: totalValueSek - totalDepositedSek
+        totalReturnPct:
+          type: number
+        unrealizedPnlSek:
+          type: number
+        realizedPnlSek:
+          type: number
+          description: Sum of realized P&L before tax
+        holdings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Holding"
+        tax:
+          $ref: "#/components/schemas/TaxSummary"
+    Trade:
+      type: object
+      required:
+        - id
+        - t
+        - symbol
+        - name
+        - side
+        - quantity
+        - price
+        - currency
+        - fxRate
+        - amountSek
+        - feeSek
+        - realizedPnlSek
+        - cashAfterSek
+      properties:
+        id:
+          type: string
+        t:
+          type: string
+          format: date-time
+        symbol:
+          type: string
+        name:
+          type: string
+        side:
+          type: string
+          enum: [buy, sell]
+        quantity:
+          type: number
+        price:
+          type: number
+        currency:
+          type: string
+        fxRate:
+          type: number
+        amountSek:
+          type: number
+          description: quantity * priceSek (positive)
+        feeSek:
+          type: number
+          description: Commission (0 by default)
+        realizedPnlSek:
+          type: number
+          nullable: true
+          description: Set on sells, null on buys
+        cashAfterSek:
+          type: number
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+  responses:
+    Unauthorized:
+      description: Missing or invalid Bearer token
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [unauthorized]
+    BadRequest:
+      description: Malformed request
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [bad_request]
+    InsufficientCash:
+      description: Buy exceeds available cash
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, neededSek, cashSek]
+            properties:
+              error:
+                type: string
+                enum: [insufficient_cash]
+              neededSek:
+                type: number
+              cashSek:
+                type: number
+    UnknownSymbol:
+      description: Symbol not found upstream
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [unknown_symbol]
+    InsufficientShares:
+      description: Sell exceeds shares held
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, have, want]
+            properties:
+              error:
+                type: string
+                enum: [insufficient_shares]
+              have:
+                type: number
+              want:
+                type: number
+    UpstreamUnavailable:
+      description: Yahoo Finance unreachable — never fabricate prices
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [upstream_unavailable]

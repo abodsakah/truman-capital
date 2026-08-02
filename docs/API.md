@@ -1,0 +1,164 @@
+# Stock Market Simulator — API Contract (v1)
+
+This file is the **single source of truth** for the backend (Netlify Functions) and the
+frontend (React dashboard). Base URL in production: `https://<site>.netlify.app/api`.
+In local dev (`netlify dev`): `http://localhost:<port>/api`.
+
+All money values are numbers in **SEK** unless suffixed otherwise. Native-currency prices
+carry an explicit `currency` field (ISO 4217). All timestamps are ISO-8601 UTC strings.
+
+## Auth
+
+Two Bearer tokens, checked server-side (env vars, never committed):
+
+- `Authorization: Bearer <AGENT_API_KEY>` — full access: trades, deposits, resets, reads.
+- `Authorization: Bearer <VIEW_API_KEY>` — read-only: portfolio, trades, performance.
+
+The `AGENT_API_KEY` is also accepted wherever `VIEW_API_KEY` is accepted.
+Quote/search/chart/fx/docs endpoints are public (no auth).
+Auth failure → `401 { "error": "unauthorized" }`.
+
+## Market data source
+
+Server-side proxy of Yahoo Finance public endpoints (`query1.finance.yahoo.com`):
+- Quotes/chart: `GET /v8/finance/chart/{symbol}?range=..&interval=..`
+- Search: `GET /v1/finance/search?q=..`
+- FX: chart API on pairs like `USDSEK=X`, `EURSEK=X`, `GBPSEK=X`, `NOKSEK=X`, `DKKSEK=X`, `CHFSEK=X`, `JPYSEK=X`, `CADSEK=X`, `AUDSEK=X`, plus `SEKSEK=X` treated as 1. Unknown currencies → also try `{CCY}SEK=X` dynamically.
+
+Always send a browser-like `User-Agent` header. Cache quotes/FX in-function for ≤15s.
+If Yahoo is unreachable, return `502 { "error": "upstream_unavailable" }` — never fabricate prices.
+Swedish stocks use `.ST` suffix (e.g. `ERIC-B.ST`, `VOLV-B.ST`, `INVE-B.ST`).
+
+## Endpoints
+
+### Public
+
+**GET /api/health** → `{ ok: true, time: string }`
+
+**GET /api/search?q=apple**
+→ `{ results: [{ symbol, name, exchange, type, currency }] }` (max 10)
+
+**GET /api/quote?symbols=AAPL,ERIC-B.ST**
+→ `{ quotes: [Quote], fxTimestamp: string }`
+
+```
+Quote = {
+  symbol: string, name: string, exchange: string,
+  currency: string,           // native currency, e.g. "USD", "SEK"
+  price: number,              // native price (regularMarketPrice)
+  previousClose: number, change: number, changePercent: number,
+  marketState: string,        // "REGULAR" | "PRE" | "POST" | "CLOSED" ...
+  marketTime: string,         // ISO time of quote
+  fxRate: number,             // SEK per 1 unit of native currency
+  priceSek: number            // price * fxRate
+}
+```
+
+**GET /api/chart?symbol=AAPL&range=1mo&interval=1d**
+`range`: `1d|5d|1mo|3mo|6mo|1y|5y`, `interval`: `5m|15m|1h|1d|1wk`
+→ `{ symbol, currency, fxRate, points: [{ t: string, close: number, closeSek: number }] }`
+
+**GET /api/fx** → `{ base: "SEK", timestamp: string, rates: { USD: number, EUR: number, ... } }`
+(`rates[c]` = SEK per 1 unit of currency c)
+
+**GET /api/openapi.json** → OpenAPI 3.1 JSON spec of the agent-facing endpoints (public; meant to be handed to an AI agent).
+
+### Read-only (VIEW or AGENT key)
+
+**GET /api/portfolio**
+→
+```
+{
+  cashSek: number,
+  totalDepositedSek: number,
+  holdingsValueSek: number,
+  totalValueSek: number,          // cashSek + holdingsValueSek
+  totalReturnSek: number,         // totalValueSek - totalDepositedSek
+  totalReturnPct: number,
+  unrealizedPnlSek: number,
+  realizedPnlSek: number,         // sum of realized P&L before tax
+  holdings: [Holding],
+  tax: TaxSummary
+}
+```
+
+```
+Holding = {
+  symbol, name, exchange, currency,
+  quantity: number,
+  avgCostSek: number,             // SEK cost per share (FX at purchase time)
+  price: number, priceSek: number, fxRate: number,
+  marketValueSek: number,
+  costBasisSek: number,
+  unrealizedPnlSek: number,
+  unrealizedPnlPct: number,
+  dayChangePct: number
+}
+```
+
+```
+TaxSummary = {                    // Swedish rules, standard account (aktie- & fondkonto)
+  realizedGainsSek: number,       // positive realized results this account
+  realizedLossesSek: number,      // negative realized results (as negative number)
+  netTaxableSek: number,          // gains + losses, floored at 0
+  taxRatePct: 30,
+  estimatedTaxSek: number,        // netTaxableSek * 0.30
+  iskEstimateAnnualSek: number,   // informational: ISK schablonskatt estimate on current capital base
+  netAfterTaxSek: number          // totalValueSek - estimatedTaxSek
+}
+```
+
+Tax model: realized gain on each sell = (proceedsSek − costBasisSek of shares sold). Losses offset
+gains: `estimatedTax = max(0, gains + losses) * 30%`. (Simplification of the 70%-kvottering rule —
+documented in README.) ISK estimate: capital base ≈ current total value; schablonintäkt = base ×
+(statslåneränta + 1%, floored at 1.25%) taxed at 30%. Use statslåneränta constant 2.96% (2025) →
+effective ~1.186% of base per year. Informational only.
+
+**GET /api/trades?limit=50**
+→ `{ trades: [Trade] }` newest first.
+
+```
+Trade = {
+  id: string, t: string,           // ISO time
+  symbol: string, name: string,
+  side: "buy" | "sell",
+  quantity: number,
+  price: number, currency: string, fxRate: number,
+  amountSek: number,               // quantity * priceSek (positive)
+  feeSek: number,                  // commission (0 by default)
+  realizedPnlSek: number | null,   // set on sells
+  cashAfterSek: number
+}
+```
+
+**GET /api/performance?points=100**
+→ `{ points: [{ t: string, valueSek: number }] }` — portfolio total-value snapshots taken on
+portfolio reads and trades (server appends a snapshot on every mutating call and on portfolio reads
+when ≥60s since last snapshot; keep last 2000).
+
+### Agent (AGENT key only)
+
+**POST /api/deposit** `{ amountSek: number }` (0 < amountSek ≤ 100_000_000)
+→ `{ cashSek, totalDepositedSek }`
+
+**POST /api/trade** `{ symbol: string, side: "buy" | "sell", quantity: number }`
+- Executes at the **current live quote** fetched at trade time (never client-supplied price).
+- Buy: needs `cashSek >= quantity * priceSek`. Sell: needs enough shares.
+- Fees: 0 (constant, documented; easy to change later).
+→ `200 { trade: Trade, cashSek: number, totalValueSek: number }`
+
+Errors: `400 {error:"bad_request", detail}`, `401`, `402 {error:"insufficient_cash", neededSek, cashSek}`,
+`404 {error:"unknown_symbol"}`, `409 {error:"insufficient_shares", have, want}`, `502 {error:"upstream_unavailable"}`.
+
+**POST /api/reset** `{}` → wipes cash, holdings, trades, snapshots. → `{ ok: true }`
+
+## Concurrency & storage
+
+State lives in Netlify Blobs store `portfolio` (key `state.json`):
+`{ cashSek, totalDepositedSek, realizedGainsSek, realizedLossesSek, holdings: [{symbol,name,exchange,currency,quantity,totalCostSek}], trades: [], snapshots: [] }`
+Average-cost method for cost basis. Read-modify-write per request is acceptable (single agent).
+Trades capped at last 5000 entries.
+
+## Seed behavior
+
+Fresh state starts empty (0 SEK). First action is a `POST /api/deposit`.
