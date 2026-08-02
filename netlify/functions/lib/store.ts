@@ -155,7 +155,9 @@ function normalize(raw: unknown): State {
 }
 
 export async function getState(): Promise<State> {
-  const store = getStore(STORE_NAME);
+  // Strong consistency: financial state must never read stale (a deposit in
+  // one function instance must be visible to a trade in another immediately).
+  const store = getStore({ name: STORE_NAME, consistency: "strong" });
   let raw: unknown = null;
   try {
     raw = await store.get(STATE_KEY, { type: "json" });
@@ -170,7 +172,7 @@ export async function saveState(state: State): Promise<void> {
   // Enforce caps on every write.
   state.trades = state.trades.slice(-TRADES_CAP);
   state.snapshots = state.snapshots.slice(-SNAPSHOTS_CAP);
-  const store = getStore(STORE_NAME);
+  const store = getStore({ name: STORE_NAME, consistency: "strong" });
   await store.setJSON(STATE_KEY, state);
 }
 

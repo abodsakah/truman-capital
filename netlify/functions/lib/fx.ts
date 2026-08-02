@@ -9,7 +9,11 @@
 
 import { fetchChart, UpstreamError } from "./providers";
 
-export const DEFAULT_FX_CURRENCIES = ["USD", "EUR", "GBP", "NOK", "DKK", "CHF", "JPY", "CAD", "AUD"];
+// Default FX set for /api/fx. Kept at 5 so a cold function instance stays
+// under Twelve Data's free-tier 8 credits/minute burst limit; any other
+// currency is still resolved dynamically (and cached) when a quote/holding
+// actually needs it.
+export const DEFAULT_FX_CURRENCIES = ["USD", "EUR", "GBP", "NOK", "DKK"];
 
 const FX_TTL_MS = 15_000;
 const FX_TTL_TWELVEDATA_MS = 120_000;
