@@ -20,15 +20,23 @@ A higher key is accepted wherever a lower level is required. If an env var is
 unset, that level is always denied (401). Auth failure → `401 { "error": "unauthorized" }`.
 Quote/search/chart/fx/docs endpoints are public (no auth).
 
-## Market data source
+## Market data sources
 
-Server-side proxy of Yahoo Finance public endpoints (`query1.finance.yahoo.com`):
-- Quotes/chart: `GET /v8/finance/chart/{symbol}?range=..&interval=..`
-- Search: `GET /v1/finance/search?q=..`
-- FX: chart API on pairs like `USDSEK=X`, `EURSEK=X`, `GBPSEK=X`, `NOKSEK=X`, `DKKSEK=X`, `CHFSEK=X`, `JPYSEK=X`, `CADSEK=X`, `AUDSEK=X`, plus `SEKSEK=X` treated as 1. Unknown currencies → also try `{CCY}SEK=X` dynamically.
+A routing layer (`netlify/functions/lib/providers.ts`) serves quotes, charts,
+search, and FX from up to three providers, falling through on failure:
 
-Always send a browser-like `User-Agent` header. Cache quotes/FX in-function for ≤15s.
-If Yahoo is unreachable, return `502 { "error": "upstream_unavailable" }` — never fabricate prices.
+- **US symbols** (no `.` in the symbol): Finnhub (`FINNHUB_API_KEY`) →
+  Twelve Data (`TWELVEDATA_API_KEY`) → Yahoo.
+- **FX pairs** (`{CCY}SEK=X`, SEK treated as 1): Twelve Data (mapped to
+  `CCY/SEK`) → Yahoo. Unknown currencies are resolved dynamically.
+- **International symbols** (e.g. `ERIC-B.ST`, `VOW3.DE`): Yahoo → Twelve Data
+  (suffix stripped).
+- **Search**: Yahoo → Twelve Data → Finnhub.
+
+Unset keys simply remove that provider from the chain; with no keys the system
+is Yahoo-only. Quotes are cached 15 s in-function; FX from Twelve Data is
+cached 120 s to fit its free-tier credit budget. If every eligible provider
+fails, return `502 { "error": "upstream_unavailable" }` — never fabricate prices.
 Swedish stocks use `.ST` suffix (e.g. `ERIC-B.ST`, `VOLV-B.ST`, `INVE-B.ST`).
 
 ## Endpoints

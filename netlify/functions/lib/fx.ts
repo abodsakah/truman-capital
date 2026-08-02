@@ -1,13 +1,18 @@
 /**
- * FX conversion into SEK via the Yahoo chart API on `{CCY}SEK=X` pairs.
- * SEK itself is always 1. Rates are cached in module scope for 15s.
+ * FX conversion into SEK via the provider router on `{CCY}SEK=X` pairs.
+ * SEK itself is always 1. Rates are cached in module scope: 15s when served
+ * by Yahoo, 120s when served by Twelve Data (per-minute credit budget —
+ * DEFAULT_FX_CURRENCIES has 9 pairs > 8 credits/min, so the tolerant /api/fx
+ * endpoint may return a partial set on first call and fill in on later
+ * calls; getFxRates is already failure-tolerant per pair).
  */
 
-import { fetchChart, UpstreamError } from "./yahoo";
+import { fetchChart, UpstreamError } from "./providers";
 
 export const DEFAULT_FX_CURRENCIES = ["USD", "EUR", "GBP", "NOK", "DKK", "CHF", "JPY", "CAD", "AUD"];
 
 const FX_TTL_MS = 15_000;
+const FX_TTL_TWELVEDATA_MS = 120_000;
 
 export interface FxEntry {
   rate: number;
@@ -20,7 +25,7 @@ const fxCache = new Map<string, FxEntry>();
 
 /**
  * SEK per 1 unit of `currency`. Unknown currencies are resolved dynamically
- * via `{CCY}SEK=X`. Throws UpstreamError when Yahoo has no usable rate.
+ * via `{CCY}SEK=X`. Throws UpstreamError when no provider has a usable rate.
  */
 export async function getFxRate(currency: string, opts?: { fresh?: boolean }): Promise<FxEntry> {
   const ccy = (currency || "SEK").toUpperCase();
@@ -32,7 +37,7 @@ export async function getFxRate(currency: string, opts?: { fresh?: boolean }): P
     const hit = fxCache.get(ccy);
     if (hit && hit.expires > now) return hit;
   }
-  const { meta, points } = await fetchChart(`${ccy}SEK=X`, "5d", "1d");
+  const { meta, points, provider } = await fetchChart(`${ccy}SEK=X`, "5d", "1d");
   let rate = meta.price;
   if (!Number.isFinite(rate) || rate <= 0) {
     // Defensive fallback: last available close in the series.
@@ -42,7 +47,8 @@ export async function getFxRate(currency: string, opts?: { fresh?: boolean }): P
   if (!Number.isFinite(rate) || rate <= 0) {
     throw new UpstreamError(`no FX rate available for ${ccy}SEK=X`);
   }
-  const entry: FxEntry = { rate, fetchedAt: now, expires: now + FX_TTL_MS };
+  const ttl = provider === "twelvedata" ? FX_TTL_TWELVEDATA_MS : FX_TTL_MS;
+  const entry: FxEntry = { rate, fetchedAt: now, expires: now + ttl };
   fxCache.set(ccy, entry);
   return entry;
 }

@@ -1,6 +1,6 @@
 import { err, handle, json } from "./lib/http";
 import { fxTimestamp, getFxRate, type FxEntry } from "./lib/fx";
-import { getQuote } from "./lib/yahoo";
+import { getQuote } from "./lib/providers";
 
 const MAX_SYMBOLS = 50;
 

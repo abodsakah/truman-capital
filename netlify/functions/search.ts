@@ -1,5 +1,5 @@
 import { err, handle, json } from "./lib/http";
-import { searchSymbols } from "./lib/yahoo";
+import { searchSymbols } from "./lib/providers";
 
 export default async (req: Request): Promise<Response> =>
   handle(async () => {

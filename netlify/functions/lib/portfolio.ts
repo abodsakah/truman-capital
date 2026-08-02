@@ -6,7 +6,7 @@
 import { getFxRate } from "./fx";
 import type { State } from "./store";
 import { computeTaxSummary, type TaxSummary } from "./tax";
-import { getQuote } from "./yahoo";
+import { getQuote } from "./providers";
 
 export interface HoldingOut {
   symbol: string;

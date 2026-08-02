@@ -1,6 +1,6 @@
 import { err, handle, json } from "./lib/http";
 import { getFxRate } from "./lib/fx";
-import { fetchChart } from "./lib/yahoo";
+import { fetchChart } from "./lib/providers";
 
 const RANGES = new Set(["1d", "5d", "1mo", "3mo", "6mo", "1y", "5y"]);
 const INTERVALS = new Set(["5m", "15m", "1h", "1d", "1wk"]);

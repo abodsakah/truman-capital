@@ -4,7 +4,7 @@ import { getFxRate } from "./lib/fx";
 import { computePortfolio } from "./lib/portfolio";
 import { appendSnapshot, getState, saveState, TRADES_CAP, type TradeRecord } from "./lib/store";
 import { realizedPnlOnSell } from "./lib/tax";
-import { getQuote } from "./lib/yahoo";
+import { getQuote } from "./lib/providers";
 
 /** Commission in SEK. Constant 0 per contract; change here if fees are added. */
 const FEE_SEK = 0;

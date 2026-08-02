@@ -41,9 +41,9 @@ live web dashboard for the human owner.
  AI agent ── HTTPS ───► │  Netlify Functions (netlify/functions/)             │
  (Bearer token)         │        │           │                                │
                         │        ▼           ▼                                │
-                        │  Netlify Blobs   Yahoo Finance                      │
-                        │  store           (query1.finance.yahoo.com:         │
-                        │  "portfolio"      quotes, charts, search, FX)       │
+                        │  Netlify Blobs   Market data providers              │
+                        │  store           (Finnhub / Twelve Data /           │
+                        │  "portfolio"      Yahoo — routed per request)       │
                         │  state.json                                       │
                         └─────────────────────────────────────────────────────┘
 ```
@@ -54,19 +54,43 @@ live web dashboard for the human owner.
 - **State:** Netlify Blobs store `portfolio`, key `state.json` — cash,
   deposits, holdings (average-cost basis), trades (last 5000), performance
   snapshots (last 2000).
-- **Upstream:** Yahoo Finance public endpoints, cached ≤ 15 s in-function.
+- **Upstream:** multi-provider market data layer (15 s quote cache) — see below.
 
-### A note on Yahoo rate limits
+### Market data providers
 
-Yahoo's public endpoints aggressively throttle by IP and TLS fingerprint
-(HTTP 429). The backend retries each request up to 3 times across
-`query1`/`query2` hosts with backoff, which rides out short bursts. During
-sustained throttling the API returns `502 upstream_unavailable` — trades are
-simply rejected, never filled on stale or fabricated prices. Throttling is
-usually much lighter from Netlify's egress IPs than from a residential
-connection, but if you need guaranteed uptime, swap `netlify/functions/lib/yahoo.ts`
-for a keyed provider (e.g. Twelve Data or Finnhub) behind the same
-`getQuote`/`fetchChart` interface — the rest of the system does not care.
+Quotes, charts, search, and FX are served by a routing layer
+(`netlify/functions/lib/providers.ts`) that picks the best configured source
+per request and falls through on failure:
+
+| Request | Provider order |
+| --- | --- |
+| US stocks (`AAPL`, `GOOG`, …) | **Finnhub** → Twelve Data → Yahoo |
+| FX pairs (`USD/SEK`, …) | **Twelve Data** → Yahoo |
+| International (`ERIC-B.ST`, …) | Yahoo → Twelve Data |
+| Symbol search | Yahoo → Twelve Data → Finnhub |
+
+- **Finnhub** (free key at [finnhub.io](https://finnhub.io), 60 calls/min):
+  real-time US quotes. Set `FINNHUB_API_KEY`.
+- **Twelve Data** (free key at [twelvedata.com](https://twelvedata.com),
+  800 credits/day, 8/min): real-time FX and US fallback. Set
+  `TWELVEDATA_API_KEY`. FX responses are cached 120 s to fit the credit budget.
+- **Yahoo Finance** (keyless, unofficial): everything else — best international
+  coverage for free, but it throttles aggressively by IP/TLS fingerprint
+  (HTTP 429) and typically blocks datacenter traffic entirely, which is why
+  the keyed providers exist.
+
+With **no keys set**, the system works exactly as before (Yahoo only) — fine
+for local dev on a residential connection. On Netlify, set at least one key;
+both is best. If every provider for a request fails, the API returns
+`502 upstream_unavailable` — trades are rejected, never filled on stale or
+fabricated prices.
+
+**Honest note on international stocks:** free real-time data for exchanges
+like Stockholm essentially does not exist as a keyed API. `.ST` symbols rely
+on Yahoo, which works from residential IPs but may throttle server traffic.
+If you need guaranteed OMX coverage, the affordable upgrade paths are Twelve
+Data's paid tiers or running the stack locally/self-hosted where Yahoo
+cooperates.
 
 The full API contract (single source of truth) is in
 [docs/API.md](docs/API.md).
