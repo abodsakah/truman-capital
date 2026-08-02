@@ -5,7 +5,7 @@ import { saveState, seedState } from "./lib/store";
 export default async (req: Request): Promise<Response> =>
   handle(async () => {
     if (req.method !== "POST") return err(405, "bad_request", { detail: "method not allowed" });
-    const authErr = checkAuth(req, "agent");
+    const authErr = checkAuth(req, "owner");
     if (authErr) return authErr;
 
     await saveState(seedState());

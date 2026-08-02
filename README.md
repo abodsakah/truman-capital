@@ -14,9 +14,10 @@ live web dashboard for the human owner.
 - **Swedish tax modeling** — 30% reavinstskatt on realized gains with loss
   offset (standard account), plus an informational ISK schablonskatt estimate.
   See [Tax model](#tax-model).
-- **Token-secured agent API** — a full-access `AGENT_API_KEY` for the AI trader
-  and a read-only `VIEW_API_KEY` for the dashboard. Machine-readable spec at
-  `/api/openapi.json` (mirrored in `docs/openapi.yaml`).
+- **Token-secured agent API** — three-tier keys: `OWNER_API_KEY` (deposits,
+  resets, everything), `AGENT_API_KEY` (trades + reads) for the AI trader, and
+  a read-only `VIEW_API_KEY` for the dashboard. Machine-readable agent-facing
+  spec at `/api/openapi.json` (mirrored in `docs/openapi.yaml`).
 - **Live dashboard** — React SPA showing portfolio, holdings, trades,
   performance and tax summary in real time.
 
@@ -83,14 +84,17 @@ Other scripts: `npm run build`, `npm run typecheck`, `npm run preview`.
 
 ## Environment variables
 
-Two server-side secrets, checked on every authenticated request:
+Three server-side secrets, checked on every authenticated request, forming a
+privilege hierarchy **owner ⊃ agent ⊃ view** (a higher key is accepted wherever
+a lower level is required; if a variable is unset, that level is always denied):
 
 | Variable | Purpose |
 |---|---|
-| `AGENT_API_KEY` | Full-access Bearer token handed to your AI trading agent. Grants **full trading power** over the paper account: trades, deposits, resets. |
+| `OWNER_API_KEY` | Full-access Bearer token: deposits, resets, trades, reads. **Keep to yourself** — never hand it to the agent or the dashboard. |
+| `AGENT_API_KEY` | Trade + read Bearer token given to your AI trading agent. It can trade any global symbol and read everything, but **cannot** deposit or reset. |
 | `VIEW_API_KEY` | Read-only Bearer token used by the dashboard UI (portfolio, trades, performance). |
 
-**Netlify:** Site configuration → Environment variables → add both.
+**Netlify:** Site configuration → Environment variables → add all three.
 
 **Local dev:** create a gitignored `.env` from the template:
 
@@ -102,8 +106,9 @@ Use long random values, e.g. `openssl rand -hex 32`.
 
 **Never commit keys.** `.env` is gitignored — keep it that way. If a key leaks,
 rotate it immediately (generate a new value, update Netlify env vars, redeploy).
-Treat `AGENT_API_KEY` like a password: anything holding it can trade, deposit,
-and wipe the account.
+Treat `OWNER_API_KEY` like a master password: anything holding it can fund,
+trade, and wipe the account. `AGENT_API_KEY` grants full trading power over the
+account balance — share it only with the agent you intend to trade.
 
 ## Deploy to Netlify
 
@@ -112,7 +117,8 @@ and wipe the account.
 1. Connect the repo in the Netlify UI.
 2. Build command: `npm run build` — publish directory: `dist` (both already in
    `netlify.toml`; functions directory `netlify/functions` likewise).
-3. Set the two environment variables (`AGENT_API_KEY`, `VIEW_API_KEY`).
+3. Set the three environment variables (`OWNER_API_KEY`, `AGENT_API_KEY`,
+   `VIEW_API_KEY`).
 4. Deploy. Your API lives at `https://<site>.netlify.app/api` — verify with:
 
 ```bash
@@ -121,17 +127,35 @@ curl https://<site>.netlify.app/api/health
 
 ## Giving an AI agent access
 
-Hand the agent three things:
+**First, fund the account yourself.** A fresh deployment starts at 0 SEK, and
+the agent cannot deposit — only the owner key can:
+
+```bash
+curl -X POST https://<site>.netlify.app/api/deposit \
+  -H "Authorization: Bearer $OWNER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"amountSek": 1000000}'
+```
+
+Then hand the agent three things:
 
 1. **`docs/AGENT.md`** — a self-contained skill file: auth, trading loop, curl
    examples, error handling, tax notes. A model can act after reading it once.
 2. **`AGENT_API_KEY`** — via a secure channel, never in a repo or chat log you
-   don't control.
+   don't control. Never give the agent `OWNER_API_KEY`.
 3. **The site URL** — e.g. `https://<site>.netlify.app` (the agent appends
    `/api`).
 
-Optionally also point it at the machine-readable spec:
-`https://<site>.netlify.app/api/openapi.json` (source: `docs/openapi.yaml`).
+Two deliberate design choices to be aware of:
+
+- **`AGENT.md` presents the API as a real, pre-funded brokerage account.** The
+  agent sees live market data, real fills, and a real tax model — nothing
+  indicates the money is not real, so it treats the account with real-money
+  discipline. Deposits and resets simply do not exist on its surface.
+- **`/api/openapi.json` omits owner-only operations.** The machine-readable
+  spec (source: `docs/openapi.yaml`) documents exactly the agent-facing
+  surface — trading and reads — so an agent consuming it cannot discover
+  `POST /api/deposit` or `POST /api/reset`.
 
 ## Tax model
 

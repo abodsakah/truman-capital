@@ -13,6 +13,7 @@ const SYMBOLS = {
   "ERIC-B.ST": { currency: "SEK", price: 74.2, prev: 73.1, exchange: "STO", name: "Telefonaktiebolaget LM Ericsson (publ)", tz: "Europe/Stockholm" },
   "VOLV-B.ST": { currency: "SEK", price: 268.4, prev: 265.9, exchange: "STO", name: "AB Volvo (publ)", tz: "Europe/Stockholm" },
   MSFT: { currency: "USD", price: 505.2, prev: 501.0, exchange: "NMS", name: "Microsoft Corporation", tz: "America/New_York" },
+  GOOG: { currency: "USD", price: 196.8, prev: 194.2, exchange: "NMS", name: "Alphabet Inc.", tz: "America/New_York" },
   "USDSEK=X": { currency: "SEK", price: 9.6123, prev: 9.598, exchange: "CCY", name: "USD/SEK", tz: "Europe/Stockholm" },
   "EURSEK=X": { currency: "SEK", price: 11.042, prev: 11.03, exchange: "CCY", name: "EUR/SEK", tz: "Europe/Stockholm" },
   "GBPSEK=X": { currency: "SEK", price: 12.881, prev: 12.87, exchange: "CCY", name: "GBP/SEK", tz: "Europe/Stockholm" },
@@ -86,6 +87,7 @@ const server = http.createServer((req, res) => {
       { symbol: "ERIC-B.ST", shortname: "Ericsson B", longname: "Telefonaktiebolaget LM Ericsson (publ)", exchange: "STO", exchDisp: "Stockholm", quoteType: "EQUITY", typeDisp: "Equity" },
       { symbol: "VOLV-B.ST", shortname: "Volvo B", longname: "AB Volvo (publ)", exchange: "STO", exchDisp: "Stockholm", quoteType: "EQUITY", typeDisp: "Equity" },
       { symbol: "MSFT", shortname: "Microsoft", longname: "Microsoft Corporation", exchange: "NMS", exchDisp: "NASDAQ", quoteType: "EQUITY", typeDisp: "Equity" },
+      { symbol: "GOOG", shortname: "Alphabet", longname: "Alphabet Inc.", exchange: "NMS", exchDisp: "NASDAQ", quoteType: "EQUITY", typeDisp: "Equity" },
     ];
     const hits = all.filter((r) => r.symbol.toLowerCase().includes(q) || r.longname.toLowerCase().includes(q));
     return send(200, { explains: [], count: hits.length, quotes: hits, news: [], nav: [], lists: [], researchReports: [], totalTime: 12, timeTakenForAlgowatchlist: 1 });

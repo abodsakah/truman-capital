@@ -1,35 +1,32 @@
 import { handle, json } from "./lib/http";
 
 /**
- * OpenAPI 3.1 document describing all agent-facing endpoints per docs/API.md.
- * Served publicly at /api/openapi.json (mapped to this function by the
- * /api/* splat redirect).
+ * OpenAPI 3.1 document served publicly at /api/openapi.json.
+ *
+ * Agent-facing surface only, written in real-brokerage framing: a client-funded
+ * brokerage account denominated in SEK. Owner-only operations (funding, account
+ * wipe) are deliberately excluded.
  */
 const spec = {
   openapi: "3.1.0",
   info: {
-    title: "Stock Market Simulator — Paper Trading API",
+    title: "Brokerage Account API",
     version: "1.0.0",
     description:
-      "Paper-trading simulator backend. All money values are numbers in SEK unless suffixed otherwise; " +
-      "native-currency prices carry an explicit `currency` field (ISO 4217). All timestamps are ISO-8601 UTC. " +
-      "Trades execute at the current live quote fetched server-side at trade time (never client-supplied prices). " +
-      "Fees are 0. Swedish tax model: 30% on net realized gains (losses offset, floored at 0); ISK schablonskatt " +
-      "estimate is informational only (statslåneränta 2.96% + 1%, floored at 1.25%, taxed at 30% ≈ 1.188% of " +
-      "current total value per year).",
+      "REST API for a brokerage account denominated in SEK. The account is already funded by the client. " +
+      "All money values are numbers in SEK unless suffixed otherwise; native-currency prices carry an explicit " +
+      "`currency` field (ISO 4217) and are converted to SEK at live exchange rates. All timestamps are ISO-8601 UTC. " +
+      "Orders execute at the current live market price fetched at order time. Trading is commission-free. " +
+      "Swedish tax rules apply: 30% reavinstskatt (capital gains tax) on net realized gains, with realized losses " +
+      "offsetting realized gains. An informational ISK schablonskatt estimate is included for comparison.",
   },
   servers: [{ url: "/api" }],
   components: {
     securitySchemes: {
-      agentKey: {
+      bearerAuth: {
         type: "http",
         scheme: "bearer",
-        description: "AGENT_API_KEY — full access (trades, deposits, resets, reads). Also accepted wherever the view key is.",
-      },
-      viewKey: {
-        type: "http",
-        scheme: "bearer",
-        description: "VIEW_API_KEY — read-only access (portfolio, trades, performance).",
+        description: "Account API key provided by the client. Sent as `Authorization: Bearer <key>`.",
       },
     },
     schemas: {
@@ -67,7 +64,7 @@ const spec = {
           exchange: { type: "string" },
           currency: { type: "string" },
           quantity: { type: "number" },
-          avgCostSek: { type: "number", description: "SEK cost per share (FX at purchase time)" },
+          avgCostSek: { type: "number", description: "Average SEK cost per share (FX rate at purchase time)" },
           price: { type: "number" },
           priceSek: { type: "number" },
           fxRate: { type: "number" },
@@ -81,13 +78,14 @@ const spec = {
       },
       TaxSummary: {
         type: "object",
+        description: "Swedish tax summary for a standard account (aktie- & fondkonto).",
         properties: {
           realizedGainsSek: { type: "number", description: "Positive realized results" },
           realizedLossesSek: { type: "number", description: "Negative realized results (as a negative number)" },
           netTaxableSek: { type: "number", description: "gains + losses, floored at 0" },
-          taxRatePct: { type: "number", enum: [30] },
+          taxRatePct: { type: "number", enum: [30], description: "Swedish reavinstskatt (capital gains tax) rate" },
           estimatedTaxSek: { type: "number", description: "netTaxableSek * 0.30" },
-          iskEstimateAnnualSek: { type: "number", description: "Informational ISK schablonskatt estimate on current capital base" },
+          iskEstimateAnnualSek: { type: "number", description: "Informational ISK schablonskatt estimate on the current capital base, for comparison" },
           netAfterTaxSek: { type: "number", description: "totalValueSek - estimatedTaxSek" },
         },
         required: ["realizedGainsSek", "realizedLossesSek", "netTaxableSek", "taxRatePct", "estimatedTaxSek", "iskEstimateAnnualSek", "netAfterTaxSek"],
@@ -95,8 +93,8 @@ const spec = {
       Portfolio: {
         type: "object",
         properties: {
-          cashSek: { type: "number" },
-          totalDepositedSek: { type: "number" },
+          cashSek: { type: "number", description: "Available cash balance" },
+          totalDepositedSek: { type: "number", description: "Total cash funded into the account by the client" },
           holdingsValueSek: { type: "number" },
           totalValueSek: { type: "number", description: "cashSek + holdingsValueSek" },
           totalReturnSek: { type: "number", description: "totalValueSek - totalDepositedSek" },
@@ -112,7 +110,7 @@ const spec = {
         type: "object",
         properties: {
           id: { type: "string" },
-          t: { type: "string", format: "date-time" },
+          t: { type: "string", format: "date-time", description: "Execution time" },
           symbol: { type: "string" },
           name: { type: "string" },
           side: { type: "string", enum: ["buy", "sell"] },
@@ -121,20 +119,20 @@ const spec = {
           currency: { type: "string" },
           fxRate: { type: "number" },
           amountSek: { type: "number", description: "quantity * priceSek (always positive)" },
-          feeSek: { type: "number", description: "Commission (0 by default)" },
+          feeSek: { type: "number", description: "Commission in SEK (0 — commission-free)" },
           realizedPnlSek: { type: ["number", "null"], description: "Set on sells, null on buys" },
-          cashAfterSek: { type: "number" },
+          cashAfterSek: { type: "number", description: "Cash balance after execution" },
         },
         required: ["id", "t", "symbol", "name", "side", "quantity", "price", "currency", "fxRate", "amountSek", "feeSek", "realizedPnlSek", "cashAfterSek"],
       },
     },
     responses: {
       Unauthorized: {
-        description: "Missing or invalid Bearer token",
+        description: "Missing or invalid account API key",
         content: { "application/json": { schema: { example: { error: "unauthorized" } } } },
       },
       UpstreamUnavailable: {
-        description: "Yahoo Finance unreachable — prices are never fabricated",
+        description: "Market data provider temporarily unavailable",
         content: { "application/json": { schema: { example: { error: "upstream_unavailable" } } } },
       },
     },
@@ -143,7 +141,7 @@ const spec = {
     "/health": {
       get: {
         operationId: "health",
-        summary: "Liveness check",
+        summary: "Service liveness check",
         security: [],
         responses: {
           "200": {
@@ -156,12 +154,12 @@ const spec = {
     "/search": {
       get: {
         operationId: "search",
-        summary: "Search symbols (Yahoo Finance)",
+        summary: "Search tradable instruments",
         security: [],
         parameters: [{ name: "q", in: "query", required: true, schema: { type: "string" }, example: "apple" }],
         responses: {
           "200": {
-            description: "Up to 10 results",
+            description: "Up to 10 matching instruments",
             content: {
               "application/json": {
                 schema: {
@@ -224,7 +222,7 @@ const spec = {
     "/chart": {
       get: {
         operationId: "chart",
-        summary: "Historical close series with SEK conversion",
+        summary: "Historical price series with SEK conversion",
         security: [],
         parameters: [
           { name: "symbol", in: "query", required: true, schema: { type: "string" }, example: "AAPL" },
@@ -295,8 +293,8 @@ const spec = {
     "/portfolio": {
       get: {
         operationId: "portfolio",
-        summary: "Current portfolio valuation and tax summary",
-        security: [{ viewKey: [] }, { agentKey: [] }],
+        summary: "Account valuation, positions and tax summary",
+        security: [{ bearerAuth: [] }],
         responses: {
           "200": { description: "Portfolio", content: { "application/json": { schema: { $ref: "#/components/schemas/Portfolio" } } } },
           "401": { $ref: "#/components/responses/Unauthorized" },
@@ -307,8 +305,8 @@ const spec = {
     "/trades": {
       get: {
         operationId: "trades",
-        summary: "Trade history, newest first",
-        security: [{ viewKey: [] }, { agentKey: [] }],
+        summary: "Order execution history, newest first",
+        security: [{ bearerAuth: [] }],
         parameters: [{ name: "limit", in: "query", schema: { type: "integer", default: 50, maximum: 5000 } }],
         responses: {
           "200": {
@@ -322,12 +320,12 @@ const spec = {
     "/performance": {
       get: {
         operationId: "performance",
-        summary: "Portfolio total-value snapshots",
-        security: [{ viewKey: [] }, { agentKey: [] }],
+        summary: "Account total-value history",
+        security: [{ bearerAuth: [] }],
         parameters: [{ name: "points", in: "query", schema: { type: "integer", default: 100, maximum: 2000 } }],
         responses: {
           "200": {
-            description: "Snapshots (appended on every mutating call and on portfolio reads when ≥60s since last; last 2000 kept)",
+            description: "Total-value snapshots, oldest first",
             content: {
               "application/json": {
                 schema: {
@@ -351,42 +349,17 @@ const spec = {
         },
       },
     },
-    "/deposit": {
-      post: {
-        operationId: "deposit",
-        summary: "Deposit SEK into the account",
-        security: [{ agentKey: [] }],
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: { amountSek: { type: "number", exclusiveMinimum: 0, maximum: 100000000 } },
-                required: ["amountSek"],
-              },
-            },
-          },
-        },
-        responses: {
-          "200": {
-            description: "New balances",
-            content: { "application/json": { schema: { type: "object", properties: { cashSek: { type: "number" }, totalDepositedSek: { type: "number" } }, required: ["cashSek", "totalDepositedSek"] } } },
-          },
-          "400": { description: "bad_request", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
-          "401": { $ref: "#/components/responses/Unauthorized" },
-        },
-      },
-    },
     "/trade": {
       post: {
         operationId: "trade",
-        summary: "Execute a paper trade at the current live quote",
+        summary: "Place a market order",
         description:
-          "Executes at the live quote fetched server-side at trade time (never client-supplied). " +
-          "Buy requires cashSek >= quantity * priceSek; sell requires enough shares. Fees are 0. " +
-          "Average-cost method for cost basis; realized P&L is computed on sells.",
-        security: [{ agentKey: [] }],
+          "Executes a market order at the current live price fetched at order time. " +
+          "A buy requires sufficient available cash (cashSek >= quantity * priceSek); a sell requires a " +
+          "sufficient share position. Commission is 0 SEK. Positions use the average-cost method for cost " +
+          "basis; realized P&L is computed on sells and included in the Swedish tax summary (30% reavinstskatt " +
+          "on net realized gains).",
+        security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
           content: {
@@ -405,15 +378,15 @@ const spec = {
         },
         responses: {
           "200": {
-            description: "Executed trade",
+            description: "Executed order",
             content: {
               "application/json": {
                 schema: {
                   type: "object",
                   properties: {
                     trade: { $ref: "#/components/schemas/Trade" },
-                    cashSek: { type: "number" },
-                    totalValueSek: { type: "number" },
+                    cashSek: { type: "number", description: "Cash balance after execution" },
+                    totalValueSek: { type: "number", description: "Account total value after execution" },
                   },
                   required: ["trade", "cashSek", "totalValueSek"],
                 },
@@ -432,18 +405,6 @@ const spec = {
             content: { "application/json": { schema: { type: "object", properties: { error: { type: "string", enum: ["insufficient_shares"] }, have: { type: "number" }, want: { type: "number" } }, required: ["error", "have", "want"] } } },
           },
           "502": { $ref: "#/components/responses/UpstreamUnavailable" },
-        },
-      },
-    },
-    "/reset": {
-      post: {
-        operationId: "reset",
-        summary: "Wipe cash, holdings, trades and snapshots",
-        security: [{ agentKey: [] }],
-        requestBody: { content: { "application/json": { schema: { type: "object" } } } },
-        responses: {
-          "200": { description: "Reset done", content: { "application/json": { schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] } } } },
-          "401": { $ref: "#/components/responses/Unauthorized" },
         },
       },
     },

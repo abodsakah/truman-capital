@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ApiError, getAgentToken, postDeposit, postTrade } from "../lib/api";
+import { ApiError, getAgentToken, getOwnerToken, postDeposit, postReset, postTrade } from "../lib/api";
 import { fmtSek, fmtSekSigned } from "../lib/format";
 import { Panel } from "./Panel";
 
@@ -8,8 +8,10 @@ type Status = { kind: "ok" | "err"; text: string } | null;
 function errText(e: unknown): string {
   if (e instanceof ApiError) {
     const p = e.payload;
-    if (e.status === 401) return "Unauthorized — set a valid agent token in settings.";
-    if (e.isNetwork) return "Backend unreachable.";
+    if (e.status === 401) return "Unauthorized — set a valid agent or owner key in settings.";
+    if (e.isNetwork) return "Backend unreachable — order NOT placed.";
+    if (e.isUpstream)
+      return "Market data unavailable right now — order NOT placed, try again shortly.";
     if (p?.error === "insufficient_cash")
       return `Insufficient cash — need ${fmtSek(p.neededSek ?? null)}, have ${fmtSek(p.cashSek ?? null)}.`;
     if (p?.error === "insufficient_shares")
@@ -27,12 +29,17 @@ export function Controls({
   tokenVer: number;
   onMutated: () => void;
 }) {
-  const hasAgentToken = getAgentToken() !== "";
+  const hasAgentToken = getAgentToken() !== "" || getOwnerToken() !== "";
+  const hasOwnerToken = getOwnerToken() !== "";
   void tokenVer; // re-render when tokens change
 
   const [amount, setAmount] = useState("");
   const [depBusy, setDepBusy] = useState(false);
   const [depStatus, setDepStatus] = useState<Status>(null);
+
+  const [resetArmed, setResetArmed] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetStatus, setResetStatus] = useState<Status>(null);
 
   const [symbol, setSymbol] = useState("");
   const [side, setSide] = useState<"buy" | "sell">("buy");
@@ -40,7 +47,10 @@ export function Controls({
   const [tradeBusy, setTradeBusy] = useState(false);
   const [tradeStatus, setTradeStatus] = useState<Status>(null);
 
-  const disabledReason = hasAgentToken ? undefined : "Set an agent token in settings to enable";
+  const tradeDisabledReason = hasAgentToken
+    ? undefined
+    : "Set an agent key (or owner key) in settings to enable";
+  const ownerDisabledReason = hasOwnerToken ? undefined : "Owner key required";
 
   async function submitDeposit(e: FormEvent) {
     e.preventDefault();
@@ -60,6 +70,21 @@ export function Controls({
       setDepStatus({ kind: "err", text: errText(err) });
     } finally {
       setDepBusy(false);
+    }
+  }
+
+  async function confirmReset() {
+    setResetBusy(true);
+    setResetStatus(null);
+    try {
+      await postReset();
+      setResetStatus({ kind: "ok", text: "Account wiped — cash, holdings, trades and snapshots cleared." });
+      setResetArmed(false);
+      onMutated();
+    } catch (err) {
+      setResetStatus({ kind: "err", text: errText(err) });
+    } finally {
+      setResetBusy(false);
     }
   }
 
@@ -104,13 +129,27 @@ export function Controls({
       title="Manual controls"
       right={
         <span className="text-[11px] text-dim">
-          {hasAgentToken ? "agent token set" : "no agent token"}
+          {hasOwnerToken ? "owner key set" : hasAgentToken ? "agent key set" : "no keys set"}
         </span>
       }
     >
       <form onSubmit={submitDeposit} className="border-b border-line px-3 py-3">
-        <div className="text-[10px] font-semibold tracking-[0.12em] text-dim uppercase">
-          Deposit SEK
+        <div className="flex items-center justify-between">
+          <div className="text-[10px] font-semibold tracking-[0.12em] text-dim uppercase">
+            Deposit SEK
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setResetArmed((a) => !a);
+              setResetStatus(null);
+            }}
+            disabled={!hasOwnerToken || resetBusy}
+            title={ownerDisabledReason ?? "Wipe cash, holdings, trades and snapshots"}
+            className="text-[11px] text-dim hover:text-down disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-dim"
+          >
+            Reset account
+          </button>
         </div>
         <div className="mt-2 flex gap-2">
           <input
@@ -120,14 +159,14 @@ export function Controls({
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             placeholder="100 000"
-            disabled={!hasAgentToken || depBusy}
-            title={disabledReason}
+            disabled={!hasOwnerToken || depBusy}
+            title={ownerDisabledReason}
             className={`tnum flex-1 ${inputCls}`}
           />
           <button
             type="submit"
-            disabled={!hasAgentToken || depBusy}
-            title={disabledReason}
+            disabled={!hasOwnerToken || depBusy}
+            title={ownerDisabledReason}
             className={btnCls}
           >
             {depBusy ? "…" : "Deposit"}
@@ -136,6 +175,37 @@ export function Controls({
         {depStatus && (
           <p className={`mt-2 text-[11px] ${depStatus.kind === "ok" ? "text-up" : "text-down"}`}>
             {depStatus.text}
+          </p>
+        )}
+        {resetArmed && (
+          <div className="mt-3 border border-down/40 bg-bg px-2 py-2">
+            <p className="text-[11px] leading-relaxed text-fg">
+              Reset the whole account? This permanently wipes cash, holdings, trade history and
+              performance snapshots.
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={confirmReset}
+                disabled={resetBusy}
+                className="h-7 border border-down/60 px-3 text-[11px] font-medium text-down hover:bg-down/10 disabled:opacity-40"
+              >
+                {resetBusy ? "…" : "Yes, wipe everything"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setResetArmed(false)}
+                disabled={resetBusy}
+                className="h-7 border border-line2 px-3 text-[11px] text-mut hover:text-fg disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+        {resetStatus && (
+          <p className={`mt-2 text-[11px] ${resetStatus.kind === "ok" ? "text-up" : "text-down"}`}>
+            {resetStatus.text}
           </p>
         )}
       </form>
@@ -150,14 +220,14 @@ export function Controls({
             onChange={(e) => setSymbol(e.target.value.toUpperCase())}
             placeholder="SYMBOL"
             disabled={!hasAgentToken || tradeBusy}
-            title={disabledReason}
+            title={tradeDisabledReason}
             className={`mono ${inputCls}`}
           />
           <select
             value={side}
             onChange={(e) => setSide(e.target.value as "buy" | "sell")}
             disabled={!hasAgentToken || tradeBusy}
-            title={disabledReason}
+            title={tradeDisabledReason}
             className={inputCls}
           >
             <option value="buy">BUY</option>
@@ -171,13 +241,13 @@ export function Controls({
             onChange={(e) => setQty(e.target.value)}
             placeholder="Qty"
             disabled={!hasAgentToken || tradeBusy}
-            title={disabledReason}
+            title={tradeDisabledReason}
             className={`tnum ${inputCls}`}
           />
           <button
             type="submit"
             disabled={!hasAgentToken || tradeBusy}
-            title={disabledReason}
+            title={tradeDisabledReason}
             className={btnCls}
           >
             {tradeBusy ? "…" : "Execute"}

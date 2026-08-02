@@ -8,7 +8,7 @@ const MAX_DEPOSIT_SEK = 100_000_000;
 export default async (req: Request): Promise<Response> =>
   handle(async () => {
     if (req.method !== "POST") return err(405, "bad_request", { detail: "method not allowed" });
-    const authErr = checkAuth(req, "agent");
+    const authErr = checkAuth(req, "owner");
     if (authErr) return authErr;
 
     const body = (await req.json().catch(() => null)) as { amountSek?: unknown } | null;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
 import { X } from "lucide-react";
-import { fetchChart, fetchQuotes, type ChartRange } from "../lib/api";
+import { ApiError, fetchChart, fetchQuotes, type ChartRange } from "../lib/api";
 import type { ChartPoint, Quote, SearchResult } from "../lib/types";
 import { fmtCompact, fmtDay, fmtNative, fmtPct, fmtSek, fmtTime, pnlClass } from "../lib/format";
 
@@ -62,7 +62,13 @@ export function SymbolDetail({
       .catch((e: unknown) => {
         if (!alive) return;
         setPoints([]);
-        setChartError(e instanceof Error ? e.message : "chart_unavailable");
+        setChartError(
+          e instanceof ApiError && (e.isUpstream || e.isNetwork)
+            ? "Market data provider temporarily unavailable — try again shortly."
+            : e instanceof Error
+              ? e.message
+              : "chart_unavailable",
+        );
         setLoadingChart(false);
       });
     return () => {

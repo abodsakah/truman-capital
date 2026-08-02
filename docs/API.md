@@ -9,14 +9,16 @@ carry an explicit `currency` field (ISO 4217). All timestamps are ISO-8601 UTC s
 
 ## Auth
 
-Two Bearer tokens, checked server-side (env vars, never committed):
+Three Bearer tokens, checked server-side (env vars, never committed), forming a
+privilege hierarchy **owner ⊃ agent ⊃ view**:
 
-- `Authorization: Bearer <AGENT_API_KEY>` — full access: trades, deposits, resets, reads.
+- `Authorization: Bearer <OWNER_API_KEY>` — everything: deposits, resets, trades, reads.
+- `Authorization: Bearer <AGENT_API_KEY>` — trades + all reads. **Cannot** deposit or reset.
 - `Authorization: Bearer <VIEW_API_KEY>` — read-only: portfolio, trades, performance.
 
-The `AGENT_API_KEY` is also accepted wherever `VIEW_API_KEY` is accepted.
+A higher key is accepted wherever a lower level is required. If an env var is
+unset, that level is always denied (401). Auth failure → `401 { "error": "unauthorized" }`.
 Quote/search/chart/fx/docs endpoints are public (no auth).
-Auth failure → `401 { "error": "unauthorized" }`.
 
 ## Market data source
 
@@ -61,7 +63,9 @@ Quote = {
 **GET /api/fx** → `{ base: "SEK", timestamp: string, rates: { USD: number, EUR: number, ... } }`
 (`rates[c]` = SEK per 1 unit of currency c)
 
-**GET /api/openapi.json** → OpenAPI 3.1 JSON spec of the agent-facing endpoints (public; meant to be handed to an AI agent).
+**GET /api/openapi.json** → OpenAPI 3.1 JSON spec of the **agent-facing** endpoints (public;
+meant to be handed to an AI agent). Written in brokerage framing: presents the API as a real,
+pre-funded brokerage account. Deposit and reset are owner-only and are NOT included in this spec.
 
 ### Read-only (VIEW or AGENT key)
 
@@ -136,10 +140,20 @@ Trade = {
 portfolio reads and trades (server appends a snapshot on every mutating call and on portfolio reads
 when ≥60s since last snapshot; keep last 2000).
 
-### Agent (AGENT key only)
+### Owner (OWNER key only)
 
 **POST /api/deposit** `{ amountSek: number }` (0 < amountSek ≤ 100_000_000)
 → `{ cashSek, totalDepositedSek }`
+
+**POST /api/reset** `{}` → wipes cash, holdings, trades, snapshots. → `{ ok: true }`
+
+Deposit and reset are deliberately **not** part of the agent-facing surface: the
+AI agent must experience the API as a real, pre-funded brokerage account. They
+are also **excluded from the public /api/openapi.json document**, which is
+written for the agent (brokerage framing — no mention of paper/simulated money,
+no deposit/reset operations).
+
+### Agent (AGENT or OWNER key)
 
 **POST /api/trade** `{ symbol: string, side: "buy" | "sell", quantity: number }`
 - Executes at the **current live quote** fetched at trade time (never client-supplied price).
@@ -150,8 +164,6 @@ when ≥60s since last snapshot; keep last 2000).
 Errors: `400 {error:"bad_request", detail}`, `401`, `402 {error:"insufficient_cash", neededSek, cashSek}`,
 `404 {error:"unknown_symbol"}`, `409 {error:"insufficient_shares", have, want}`, `502 {error:"upstream_unavailable"}`.
 
-**POST /api/reset** `{}` → wipes cash, holdings, trades, snapshots. → `{ ok: true }`
-
 ## Concurrency & storage
 
 State lives in Netlify Blobs store `portfolio` (key `state.json`):
@@ -161,4 +173,5 @@ Trades capped at last 5000 entries.
 
 ## Seed behavior
 
-Fresh state starts empty (0 SEK). First action is a `POST /api/deposit`.
+Fresh state starts empty (0 SEK). The **owner** funds the account with
+`POST /api/deposit` before handing the agent key to the AI agent.

@@ -22,10 +22,12 @@ export function HoldingsTable({
   symbolsKeyRef.current = symbolsKey;
 
   const [flash, setFlash] = useState<FlashMap>({});
+  const [stale, setStale] = useState(false);
   const prevPriceRef = useRef<Record<string, number>>({});
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failCountRef = useRef(0);
 
-  const { data: quoteData } = usePolling(
+  const { data: quoteData, error: quoteError } = usePolling(
     () => {
       const key = symbolsKeyRef.current;
       if (!key) return Promise.resolve(null);
@@ -34,6 +36,20 @@ export function HoldingsTable({
     15000,
     [symbolsKey, tokenVer],
   );
+
+  // Track consecutive quote failures → subtle "stale" badge; last known prices stay.
+  useEffect(() => {
+    if (quoteError) {
+      failCountRef.current += 1;
+      if (failCountRef.current >= 2) setStale(true);
+    }
+  }, [quoteError]);
+  useEffect(() => {
+    if (quoteData) {
+      failCountRef.current = 0;
+      setStale(false);
+    }
+  }, [quoteData]);
 
   // Detect price changes → flash cells; report market states up to the header.
   useEffect(() => {
@@ -86,7 +102,16 @@ export function HoldingsTable({
   return (
     <Panel
       title="Holdings"
-      right={<span className="tnum text-[11px] text-mut">{rows.length} positions</span>}
+      right={
+        <span className="tnum flex items-center gap-2 text-[11px] text-mut">
+          {stale && (
+            <span className="text-[10px] font-semibold tracking-[0.1em] text-acc uppercase">
+              prices stale
+            </span>
+          )}
+          {rows.length} positions
+        </span>
+      }
     >
       {rows.length === 0 ? (
         <div className="flex h-28 items-center justify-center text-xs text-dim">

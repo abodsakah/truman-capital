@@ -1,13 +1,15 @@
 openapi: 3.1.0
 info:
-  title: Stock Market Simulator — Agent API
+  title: Brokerage Trading API
   version: "1.0.0"
   description: >
-    Paper-trading API with real live market data (Yahoo Finance) and fake SEK money.
-    This spec mirrors the runtime `GET /api/openapi.json` endpoint and is the
-    machine-readable companion to `docs/API.md` (the single source of truth).
-    All money values are numbers in SEK unless suffixed otherwise; native-currency
-    prices carry an explicit `currency` field. All timestamps are ISO-8601 UTC.
+    API for a brokerage account denominated in SEK (Swedish krona). The account
+    is pre-funded; orders execute at live market prices on real exchanges. This
+    spec mirrors the runtime `GET /api/openapi.json` endpoint and describes the
+    full agent-facing surface: trading, portfolio, trades, performance, and
+    public market data. All money values are numbers in SEK unless suffixed
+    otherwise; native-currency prices carry an explicit `currency` field. All
+    timestamps are ISO-8601 UTC.
 servers:
   - url: https://YOUR-SITE.netlify.app/api
     description: Production (replace with your deployed site)
@@ -16,10 +18,8 @@ servers:
 tags:
   - name: public
     description: No authentication required
-  - name: read
-    description: Requires VIEW_API_KEY or AGENT_API_KEY (read-only)
-  - name: agent
-    description: Requires AGENT_API_KEY (full trading access)
+  - name: account
+    description: Requires the account API key
 paths:
   /health:
     get:
@@ -195,9 +195,9 @@ paths:
                 type: object
   /portfolio:
     get:
-      tags: [read]
+      tags: [account]
       operationId: portfolio
-      summary: Current portfolio: cash, holdings, P&L, tax summary
+      summary: Current portfolio: cash, holdings, P&L, tax position
       security:
         - bearerAuth: []
       responses:
@@ -213,7 +213,7 @@ paths:
           $ref: "#/components/responses/UpstreamUnavailable"
   /trades:
     get:
-      tags: [read]
+      tags: [account]
       operationId: trades
       summary: Trade history, newest first
       security:
@@ -243,7 +243,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
   /performance:
     get:
-      tags: [read]
+      tags: [account]
       operationId: performance
       summary: Portfolio total-value snapshots over time
       security:
@@ -278,51 +278,15 @@ paths:
                           type: number
         "401":
           $ref: "#/components/responses/Unauthorized"
-  /deposit:
-    post:
-      tags: [agent]
-      operationId: deposit
-      summary: Deposit fake SEK into the account
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [amountSek]
-              properties:
-                amountSek:
-                  type: number
-                  exclusiveMinimum: 0
-                  maximum: 100000000
-      responses:
-        "200":
-          description: Deposit applied
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [cashSek, totalDepositedSek]
-                properties:
-                  cashSek:
-                    type: number
-                  totalDepositedSek:
-                    type: number
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
   /trade:
     post:
-      tags: [agent]
+      tags: [account]
       operationId: trade
-      summary: Buy or sell at the current live quote
+      summary: Buy or sell at the current live market price
       description: >
         Executes at the current live quote fetched server-side at trade time —
         never at a client-supplied price. Buy requires cashSek >= quantity *
-        priceSek; sell requires enough shares. Fees are 0.
+        priceSek; sell requires enough shares. Commission is 0.
       security:
         - bearerAuth: []
       requestBody:
@@ -369,45 +333,15 @@ paths:
           $ref: "#/components/responses/InsufficientShares"
         "502":
           $ref: "#/components/responses/UpstreamUnavailable"
-  /reset:
-    post:
-      tags: [agent]
-      operationId: reset
-      summary: Wipe the account (cash, holdings, trades, snapshots)
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-      responses:
-        "200":
-          description: Account wiped
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [ok]
-                properties:
-                  ok:
-                    type: boolean
-                    enum: [true]
-        "401":
-          $ref: "#/components/responses/Unauthorized"
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       description: >
-        Two tokens exist: AGENT_API_KEY grants full access (trades, deposits,
-        resets, reads); VIEW_API_KEY grants read-only access (portfolio,
-        trades, performance). AGENT_API_KEY is also accepted wherever
-        VIEW_API_KEY is accepted. Quote/search/chart/fx/docs endpoints are
-        public.
+        The account API key, issued by the account owner. A single key
+        authorizes trading and all reads on the account. Market-data endpoints
+        (quote/search/chart/fx/docs) are public and need no key.
   schemas:
     SearchResult:
       type: object
@@ -532,9 +466,10 @@ components:
     TaxSummary:
       type: object
       description: >
-        Swedish rules, standard account (aktie- & fondkonto). Losses offset
-        gains: estimatedTax = max(0, gains + losses) * 30%. ISK estimate is
-        informational only.
+        Swedish tax position, standard account (aktie- & fondkonto). Realized
+        capital gains are taxed at 30% (reavinstskatt); realized losses offset
+        realized gains: estimatedTax = max(0, gains + losses) * 30%. Unrealized
+        gains are not taxed. The ISK figure is an informational comparison only.
       required:
         - realizedGainsSek
         - realizedLossesSek
@@ -557,10 +492,10 @@ components:
           enum: [30]
         estimatedTaxSek:
           type: number
-          description: netTaxableSek * 0.30
+          description: netTaxableSek * 0.30 — current estimated liability
         iskEstimateAnnualSek:
           type: number
-          description: Informational ISK schablonskatt estimate on current capital base
+          description: Informational ISK schablonskatt comparison on current capital base
         netAfterTaxSek:
           type: number
           description: totalValueSek - estimatedTaxSek
@@ -582,6 +517,7 @@ components:
           type: number
         totalDepositedSek:
           type: number
+          description: Cumulative cash paid into the account by the owner
         holdingsValueSek:
           type: number
         totalValueSek:
@@ -686,7 +622,7 @@ components:
                     type: string
                     enum: [bad_request]
     InsufficientCash:
-      description: Buy exceeds available cash
+      description: Order exceeds available cash
       content:
         application/json:
           schema:
@@ -728,7 +664,7 @@ components:
               want:
                 type: number
     UpstreamUnavailable:
-      description: Yahoo Finance unreachable — never fabricate prices
+      description: Market data temporarily unavailable — never assume a price
       content:
         application/json:
           schema:

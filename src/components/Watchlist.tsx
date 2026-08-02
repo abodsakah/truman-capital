@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
-import { searchSymbols } from "../lib/api";
+import { Search, TriangleAlert } from "lucide-react";
+import { ApiError, searchSymbols } from "../lib/api";
 import type { SearchResult } from "../lib/types";
 import { Panel } from "./Panel";
 import { SymbolDetail } from "./SymbolDetail";
@@ -10,7 +10,7 @@ export function Watchlist() {
   const [debounced, setDebounced] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
-  const [offline, setOffline] = useState(false);
+  const [searchError, setSearchError] = useState<ApiError | null>(null);
   const [selected, setSelected] = useState<SearchResult | null>(null);
 
   useEffect(() => {
@@ -21,7 +21,7 @@ export function Watchlist() {
   useEffect(() => {
     if (!debounced) {
       setResults([]);
-      setOffline(false);
+      setSearchError(null);
       return;
     }
     let alive = true;
@@ -30,13 +30,13 @@ export function Watchlist() {
       .then((r) => {
         if (!alive) return;
         setResults(r.results);
-        setOffline(false);
+        setSearchError(null);
         setSearching(false);
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (!alive) return;
         setResults([]);
-        setOffline(true);
+        setSearchError(e instanceof ApiError ? e : new ApiError(0, "unknown", null));
         setSearching(false);
       });
     return () => {
@@ -66,9 +66,25 @@ export function Watchlist() {
         </div>
       ) : searching ? (
         <div className="flex h-32 items-center justify-center text-xs text-dim">Searching…</div>
-      ) : offline ? (
-        <div className="flex h-32 items-center justify-center text-xs text-dim">
-          Search unavailable — backend offline.
+      ) : searchError ? (
+        <div className="flex h-32 flex-col items-center justify-center gap-1.5 px-4 text-center">
+          {searchError.isUpstream || searchError.isNetwork ? (
+            <>
+              <TriangleAlert size={16} className="text-acc" />
+              <span className="text-xs text-fg">
+                Market data provider temporarily unavailable — try again in a moment.
+              </span>
+              <span className="text-[10px] text-dim">
+                This is a provider/rate-limit issue, not a missing symbol.
+              </span>
+            </>
+          ) : searchError.isUnauthorized ? (
+            <span className="text-xs text-fg">
+              Search unauthorized — check your access tokens in settings (gear icon).
+            </span>
+          ) : (
+            <span className="text-xs text-fg">Search failed ({searchError.code}).</span>
+          )}
         </div>
       ) : results.length === 0 ? (
         <div className="flex h-32 items-center justify-center text-xs text-dim">

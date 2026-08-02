@@ -1,19 +1,33 @@
 import { useEffect, useState } from "react";
-import { getAgentToken, getViewToken, setAgentToken, setViewToken } from "../lib/api";
+import {
+  getAgentToken,
+  getOwnerToken,
+  getViewToken,
+  setAgentToken,
+  setOwnerToken,
+  setViewToken,
+} from "../lib/api";
 import { X } from "lucide-react";
 
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [view, setView] = useState("");
   const [agent, setAgent] = useState("");
+  const [owner, setOwner] = useState("");
 
   useEffect(() => {
     if (open) {
       setView(getViewToken());
       setAgent(getAgentToken());
+      setOwner(getOwnerToken());
     }
   }, [open]);
 
   if (!open) return null;
+
+  const fieldCls =
+    "mt-1 h-8 w-full border border-line2 bg-bg px-2 text-xs text-fg outline-none placeholder:text-dim focus:border-acc";
+  const labelCls = "mt-3 block text-[11px] font-semibold tracking-[0.1em] text-mut uppercase";
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 pt-24"
@@ -30,45 +44,51 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           </button>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-mut">
-          Stored in this browser only (localStorage). The <span className="text-fg">view token</span>{" "}
-          enables read-only monitoring; the <span className="text-fg">agent token</span> additionally
-          enables deposits and manual trades.
+          Stored in this browser only (localStorage). Privilege hierarchy:{" "}
+          <span className="text-fg">owner ⊃ agent ⊃ view</span> — a higher key works wherever a
+          lower one is required.
         </p>
-        <label className="mt-4 block text-[11px] font-semibold tracking-[0.1em] text-mut uppercase">
-          View token (read-only)
-        </label>
+        <label className={`mt-4 ${labelCls}`}>View key (read-only)</label>
         <input
           type="password"
           value={view}
           onChange={(e) => setView(e.target.value)}
           placeholder="VIEW_API_KEY"
-          className="mt-1 h-8 w-full border border-line2 bg-bg px-2 text-xs text-fg outline-none placeholder:text-dim focus:border-acc"
+          className={fieldCls}
         />
-        <label className="mt-3 block text-[11px] font-semibold tracking-[0.1em] text-mut uppercase">
-          Agent token (trade + deposit)
-        </label>
+        <label className={labelCls}>Agent key (trade + reads)</label>
         <input
           type="password"
           value={agent}
           onChange={(e) => setAgent(e.target.value)}
           placeholder="AGENT_API_KEY"
-          className="mt-1 h-8 w-full border border-line2 bg-bg px-2 text-xs text-fg outline-none placeholder:text-dim focus:border-acc"
+          className={fieldCls}
+        />
+        <label className={labelCls}>Owner key (deposits, resets + all)</label>
+        <input
+          type="password"
+          value={owner}
+          onChange={(e) => setOwner(e.target.value)}
+          placeholder="OWNER_API_KEY"
+          className={fieldCls}
         />
         <div className="mt-5 flex justify-between">
           <button
             onClick={() => {
               setViewToken("");
               setAgentToken("");
+              setOwnerToken("");
               onClose();
             }}
             className="h-8 border border-line2 px-3 text-xs text-mut hover:border-down hover:text-down"
           >
-            Clear both
+            Clear all
           </button>
           <button
             onClick={() => {
               setViewToken(view.trim());
               setAgentToken(agent.trim());
+              setOwnerToken(owner.trim());
               onClose();
             }}
             className="h-8 border border-line2 bg-panel2 px-4 text-xs font-medium text-fg hover:border-acc hover:text-acc"

@@ -13,6 +13,7 @@ import type {
 
 const VIEW_KEY = "sms.viewToken";
 const AGENT_KEY = "sms.agentToken";
+const OWNER_KEY = "sms.ownerToken";
 export const TOKEN_EVENT = "sms:tokens-changed";
 
 export function getViewToken(): string {
@@ -20,6 +21,9 @@ export function getViewToken(): string {
 }
 export function getAgentToken(): string {
   return localStorage.getItem(AGENT_KEY) ?? "";
+}
+export function getOwnerToken(): string {
+  return localStorage.getItem(OWNER_KEY) ?? "";
 }
 export function setViewToken(v: string): void {
   if (v) localStorage.setItem(VIEW_KEY, v);
@@ -29,6 +33,11 @@ export function setViewToken(v: string): void {
 export function setAgentToken(v: string): void {
   if (v) localStorage.setItem(AGENT_KEY, v);
   else localStorage.removeItem(AGENT_KEY);
+  window.dispatchEvent(new Event(TOKEN_EVENT));
+}
+export function setOwnerToken(v: string): void {
+  if (v) localStorage.setItem(OWNER_KEY, v);
+  else localStorage.removeItem(OWNER_KEY);
   window.dispatchEvent(new Event(TOKEN_EVENT));
 }
 
@@ -51,21 +60,35 @@ export class ApiError extends Error {
   get isUnauthorized(): boolean {
     return this.status === 401;
   }
+  /** 502 from the market-data proxy (Yahoo unreachable / rate-limited). */
+  get isUpstream(): boolean {
+    return this.status === 502 || this.code === "upstream_unavailable";
+  }
 }
 
 interface RequestOptions {
   method?: "GET" | "POST";
   body?: unknown;
-  auth?: "none" | "view" | "agent";
+  /**
+   * Privilege hierarchy owner ⊃ agent ⊃ view; a higher key works wherever a
+   * lower one is required.
+   * - "view":  view → agent → owner
+   * - "agent": agent → owner
+   * - "owner": owner only (deposits, resets)
+   */
+  auth?: "none" | "view" | "agent" | "owner";
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.auth === "view") {
-    const t = getViewToken() || getAgentToken();
+    const t = getViewToken() || getAgentToken() || getOwnerToken();
     if (t) headers["Authorization"] = `Bearer ${t}`;
   } else if (opts.auth === "agent") {
-    const t = getAgentToken();
+    const t = getAgentToken() || getOwnerToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+  } else if (opts.auth === "owner") {
+    const t = getOwnerToken();
     if (t) headers["Authorization"] = `Bearer ${t}`;
   }
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
@@ -119,16 +142,23 @@ export const fetchTrades = (limit = 50) =>
 export const fetchPerformance = (points = 200) =>
   request<PerformanceResponse>(`/api/performance?points=${points}`, { auth: "view" });
 
-// ---- Agent (agent token only) ----
+// ---- Mutations ----
+// Deposit/reset require the OWNER key; trades accept agent (or owner).
 export const postDeposit = (amountSek: number) =>
   request<DepositResponse>("/api/deposit", {
     method: "POST",
     body: { amountSek },
-    auth: "agent",
+    auth: "owner",
   });
 export const postTrade = (symbol: string, side: "buy" | "sell", quantity: number) =>
   request<TradeResponse>("/api/trade", {
     method: "POST",
     body: { symbol, side, quantity },
     auth: "agent",
+  });
+export const postReset = () =>
+  request<{ ok: boolean }>("/api/reset", {
+    method: "POST",
+    body: {},
+    auth: "owner",
   });
