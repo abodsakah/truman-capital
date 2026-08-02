@@ -43,7 +43,7 @@ export function Header({
   return (
     <header className="flex h-12 items-center justify-between border-b border-line bg-panel px-4">
       <div className="flex items-baseline gap-3">
-        <h1 className="text-sm font-bold tracking-[0.18em] text-fg">STOCK DESK</h1>
+        <h1 className="text-sm font-bold tracking-[0.18em] text-fg">TRUMAN CAPITAL</h1>
         <span className="hidden text-[11px] text-dim sm:inline">
           paper trading · AI agent · SEK
         </span>

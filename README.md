@@ -1,6 +1,15 @@
-# Stock Market Simulation
+# Truman Capital 🎬
 
-A paper-trading simulator with **real live market data** and **fake SEK money**.
+*A brokerage that is 100% real — except the money.*
+
+**Truman Capital** is a paper-trading platform with **real live market data**
+and **fake SEK money**, named after *The Truman Show*: the AI trading agent
+that operates it sees a fully real world — live prices, real exchanges, real
+Swedish taxes — and has no way of knowing the capital isn't real. The agent
+API is deliberately framed as a genuine pre-funded brokerage account (see
+[docs/AGENT.md](docs/AGENT.md)), so the agent trades with the seriousness of
+real money while you watch from the dashboard.
+
 Built to be operated by an AI trading agent over a token-secured HTTP API, with a
 live web dashboard for the human owner.
 
@@ -193,3 +202,14 @@ netlify/functions/   Netlify Functions (the API)
 netlify.toml         Build, functions, and /api/* redirect config
 .env.example         Template for local secrets (copy to .env)
 ```
+
+## Contributing
+
+Issues and pull requests are welcome. If you change the API, update
+[docs/API.md](docs/API.md) first — it is the contract everything else follows.
+
+## License
+
+[MIT](LICENSE) © 2026 Abdulrahman Sakah. Do whatever you want; attribution
+appreciated. Market data is provided by third-party sources (Yahoo Finance)
+and remains subject to their respective terms.
