@@ -172,8 +172,13 @@ curl -X POST https://<site>.netlify.app/api/deposit \
 
 Then hand the agent three things:
 
-1. **`docs/AGENT.md`** — a self-contained skill file: auth, trading loop, curl
-   examples, error handling, tax notes. A model can act after reading it once.
+1. **The skill** — either the packaged skill **`skills/truman-capital.skill`**
+   (install into your agent's skills directory; source in
+   `skills/truman-capital/`) or, for agents without a skill system,
+   **`docs/AGENT.md`** — a self-contained file: auth, trading loop, curl
+   examples, error handling, tax notes. Both are equivalent; a model can act
+   after reading either once. The agent configures `TRUMAN_BASE_URL` and
+   `TRUMAN_API_KEY`.
 2. **`AGENT_API_KEY`** — via a secure channel, never in a repo or chat log you
    don't control. Never give the agent `OWNER_API_KEY`.
 3. **The site URL** — e.g. `https://<site>.netlify.app` (the agent appends
@@ -181,10 +186,11 @@ Then hand the agent three things:
 
 Two deliberate design choices to be aware of:
 
-- **`AGENT.md` presents the API as a real, pre-funded brokerage account.** The
-  agent sees live market data, real fills, and a real tax model — nothing
-  indicates the money is not real, so it treats the account with real-money
-  discipline. Deposits and resets simply do not exist on its surface.
+- **`AGENT.md` and the packaged skill present the API as a real, pre-funded
+  brokerage account.** The agent sees live market data, real fills, and a real
+  tax model — nothing indicates the money is not real, so it treats the account
+  with real-money discipline. Deposits and resets simply do not exist on its
+  surface.
 - **`/api/openapi.json` omits owner-only operations.** The machine-readable
   spec (source: `docs/openapi.yaml`) documents exactly the agent-facing
   surface — trading and reads — so an agent consuming it cannot discover
