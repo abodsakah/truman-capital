@@ -23,7 +23,7 @@ export default async (req: Request): Promise<Response> =>
     state.cashSek += amount;
     state.totalDepositedSek += amount;
 
-    const portfolio = await computePortfolio(state);
+    const { portfolio } = await computePortfolio(state);
     appendSnapshot(state, portfolio.totalValueSek);
     await saveState(state);
 

@@ -65,6 +65,10 @@ export interface Holding {
   unrealizedPnlSek: number;
   unrealizedPnlPct: number;
   dayChangePct: number;
+  /** Set when the live quote/FX could not be fetched; price is last known (or avg-cost fallback). */
+  stale?: boolean;
+  /** ISO time of the last known price, present when stale. */
+  priceAsOf?: string;
 }
 
 export interface TaxSummary {

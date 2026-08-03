@@ -73,6 +73,8 @@ const spec = {
           unrealizedPnlSek: { type: "number" },
           unrealizedPnlPct: { type: "number" },
           dayChangePct: { type: "number" },
+          stale: { type: "boolean", description: "true when the price could not be refreshed live; the last known price (or average cost) is used instead" },
+          priceAsOf: { type: "string", format: "date-time", description: "ISO time of the price actually used (set when stale and a previous live price is known)" },
         },
         required: ["symbol", "name", "exchange", "currency", "quantity", "avgCostSek", "price", "priceSek", "fxRate", "marketValueSek", "costBasisSek", "unrealizedPnlSek", "unrealizedPnlPct", "dayChangePct"],
       },

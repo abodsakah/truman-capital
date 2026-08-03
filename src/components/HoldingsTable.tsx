@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchQuotes } from "../lib/api";
 import { usePolling } from "../lib/usePolling";
 import type { Holding, Portfolio, Quote } from "../lib/types";
-import { fmtNative, fmtNum, fmtPct, fmtSek, fmtSekSigned, pnlClass } from "../lib/format";
+import { fmtDateTime, fmtNative, fmtNum, fmtPct, fmtSek, fmtSekSigned, pnlClass } from "../lib/format";
 import { Panel } from "./Panel";
 
 type FlashMap = Record<string, "up" | "down">;
@@ -87,7 +87,10 @@ export function HoldingsTable({
     const marketValueSek = priceSek * h.quantity;
     const unrealizedSek = marketValueSek - h.costBasisSek;
     const unrealizedPct = h.costBasisSek > 0 ? (unrealizedSek / h.costBasisSek) * 100 : 0;
-    return { h, price, priceSek, dayChangePct, marketValueSek, unrealizedSek, unrealizedPct, ccy: q?.currency ?? h.currency };
+    // Server-flagged degraded valuation; cleared once a live quote merges in.
+    const stale = h.stale === true && !q;
+    const staleAsOf = h.priceAsOf;
+    return { h, price, priceSek, dayChangePct, marketValueSek, unrealizedSek, unrealizedPct, ccy: q?.currency ?? h.currency, stale, staleAsOf };
   });
 
   const totals = rows.reduce(
@@ -155,6 +158,18 @@ export function HoldingsTable({
                     }`}
                   >
                     {fmtNative(r.price, r.ccy)}
+                    {r.stale && (
+                      <span
+                        className="ml-1.5 align-middle text-[10px] font-semibold tracking-[0.08em] text-[#d9a13b]"
+                        title={
+                          r.staleAsOf
+                            ? `Last known price from ${fmtDateTime(r.staleAsOf)} — live feed unavailable`
+                            : "Average-cost fallback — live feed unavailable"
+                        }
+                      >
+                        STALE
+                      </span>
+                    )}
                   </td>
                   <td className="tnum px-3 py-1.5 text-right">{fmtSek(r.priceSek, 2)}</td>
                   <td className={`tnum px-3 py-1.5 text-right ${pnlClass(r.dayChangePct)}`}>

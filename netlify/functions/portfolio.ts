@@ -10,8 +10,9 @@ export default async (req: Request): Promise<Response> =>
     if (authErr) return authErr;
 
     const state = await getState();
-    const portfolio = await computePortfolio(state);
-    if (maybeSnapshotOnRead(state, portfolio.totalValueSek)) {
+    const { portfolio, lastQuotesUpdated } = await computePortfolio(state);
+    const snapshotChanged = maybeSnapshotOnRead(state, portfolio.totalValueSek);
+    if (snapshotChanged || lastQuotesUpdated) {
       await saveState(state);
     }
     return json(portfolio);

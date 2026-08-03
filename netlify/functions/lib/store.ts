@@ -13,6 +13,15 @@ export const TRADES_CAP = 5000;
 export const SNAPSHOTS_CAP = 2000;
 export const SNAPSHOT_MIN_INTERVAL_MS = 60_000;
 
+export interface LastQuote {
+  price: number;
+  currency: string;
+  fxRate: number;
+  priceSek: number;
+  /** ISO time the quote was captured */
+  asOf: string;
+}
+
 export interface HoldingState {
   symbol: string;
   name: string;
@@ -21,6 +30,8 @@ export interface HoldingState {
   quantity: number;
   /** Total SEK cost basis of the position (avg-cost method). */
   totalCostSek: number;
+  /** Last known live quote, persisted for degraded valuation. */
+  lastQuote?: LastQuote;
 }
 
 export interface TradeRecord {
@@ -81,6 +92,19 @@ function str(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
 }
 
+/** Defensive validation of a persisted lastQuote; undefined when malformed. */
+function normalizeLastQuote(v: unknown): LastQuote | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  const r = v as Record<string, unknown>;
+  const { price, currency, fxRate, priceSek, asOf } = r;
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return undefined;
+  if (typeof fxRate !== "number" || !Number.isFinite(fxRate) || fxRate <= 0) return undefined;
+  if (typeof priceSek !== "number" || !Number.isFinite(priceSek) || priceSek <= 0) return undefined;
+  if (typeof currency !== "string" || !currency) return undefined;
+  if (typeof asOf !== "string" || !asOf || !Number.isFinite(Date.parse(asOf))) return undefined;
+  return { price, currency, fxRate, priceSek, asOf };
+}
+
 /** Defensive normalization of whatever JSON is in the blob. */
 function normalize(raw: unknown): State {
   if (typeof raw !== "object" || raw === null) return seedState();
@@ -95,6 +119,7 @@ function normalize(raw: unknown): State {
       const symbol = str(hr.symbol);
       const quantity = num(hr.quantity);
       if (!symbol || quantity <= 0) continue;
+      const lastQuote = normalizeLastQuote(hr.lastQuote);
       holdings.push({
         symbol,
         name: str(hr.name, symbol),
@@ -102,6 +127,7 @@ function normalize(raw: unknown): State {
         currency: str(hr.currency, "SEK"),
         quantity,
         totalCostSek: num(hr.totalCostSek),
+        ...(lastQuote ? { lastQuote } : {}),
       });
     }
   }

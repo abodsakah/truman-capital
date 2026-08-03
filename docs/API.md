@@ -104,9 +104,21 @@ Holding = {
   costBasisSek: number,
   unrealizedPnlSek: number,
   unrealizedPnlPct: number,
-  dayChangePct: number
+  dayChangePct: number,
+  stale?: boolean,                // true when price could not be refreshed live
+  priceAsOf?: string              // ISO time of the price actually used (set when stale)
 }
 ```
+
+**Degraded valuation (important):** a portfolio read MUST NOT fail because one
+holding's provider is down. When a live quote or FX rate cannot be fetched for
+a holding, value it at the last known price persisted in state (updated on
+every trade and every successful valuation), set `stale: true` and `priceAsOf`.
+If no last known price exists, fall back to the holding's average cost and
+`stale: true`. Totals are computed from whatever prices were used. `/api/portfolio`
+itself only returns 502 when state storage is unreachable. Trades are NOT
+degraded: a trade for an unquoteable symbol still returns 502 — no fills
+without a live price.
 
 ```
 TaxSummary = {                    // Swedish rules, standard account (aktie- & fondkonto)

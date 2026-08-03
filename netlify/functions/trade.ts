@@ -105,7 +105,14 @@ export default async (req: Request): Promise<Response> =>
     state.trades.push(trade);
     if (state.trades.length > TRADES_CAP) state.trades = state.trades.slice(-TRADES_CAP);
 
-    const portfolio = await computePortfolio(state);
+    // Persist the execution price as the holding's last-known quote (buy and
+    // sell) so degraded valuations can use it when providers are down.
+    const heldAfter = state.holdings.find((h) => h.symbol === quote.symbol || h.symbol === symbol);
+    if (heldAfter) {
+      heldAfter.lastQuote = { price: quote.price, currency, fxRate: fx.rate, priceSek, asOf: trade.t };
+    }
+
+    const { portfolio } = await computePortfolio(state);
     appendSnapshot(state, portfolio.totalValueSek);
     await saveState(state);
 
